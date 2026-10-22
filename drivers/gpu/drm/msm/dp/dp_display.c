@@ -1618,13 +1618,15 @@ void msm_dp_bridge_hpd_notify(struct drm_bridge *bridge,
 		   msm_dp_display->connector_type, hpd_link_status, status);
 
 	if (status == connector_status_connected) {
-		if (hpd_link_status == ISR_HPD_REPLUG_COUNT) {
-			msm_dp_hpd_unplug_handle(dp);
-			msm_dp_hpd_plug_handle(dp);
-		} else if (hpd_link_status == ISR_IRQ_HPD_PULSE_COUNT) {
+		if (hpd_link_status == ISR_IRQ_HPD_PULSE_COUNT) {
 			msm_dp_irq_hpd_handle(dp);
 		} else {
-			msm_dp_hpd_plug_handle(dp);
+			if (hpd_link_status == ISR_HPD_REPLUG_COUNT)
+				msm_dp_hpd_unplug_handle(dp);
+
+			/* A brief HPD drop can leave the video stream enabled. */
+			if (!msm_dp_hpd_plug_handle(dp) && msm_dp_display->power_on)
+				msm_dp_display_post_enable(msm_dp_display);
 		}
 	} else {
 		msm_dp_hpd_unplug_handle(dp);
