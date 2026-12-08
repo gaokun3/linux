@@ -79,6 +79,7 @@ static size_t fp_rsp_len;
 static u8 *fp_capture_data;
 static size_t fp_capture_len;
 static u32 fp_sensor = GAOKUN3_FPCMD_SENSOR_FOCALTECH;
+static bool fp_sensor_explicit;
 static bool fp_inited;
 
 static void gdx_reset_state(void);
@@ -1387,16 +1388,32 @@ static long fp_ioctl(struct file *file, unsigned int command,
 			return -EINVAL;
 		mutex_lock(&fp_lock);
 		ret = fp_inited ? -EBUSY : 0;
-		if (!ret)
+		if (!ret) {
 			fp_sensor = sensor;
+			fp_sensor_explicit = true;
+		}
 		mutex_unlock(&fp_lock);
 		return ret;
 	case GAOKUN3_FPCMD_IOC_INIT:
 		mutex_lock(&fp_lock);
-		if (!fp_loaded)
+		if (!fp_loaded) {
 			ret = -ENODEV;
-		else
+		} else if (fp_sensor_explicit) {
 			ret = fp_goodix() ? gdx_init() : fp_vendor_init();
+		} else {
+			/*
+			 * If user space did not explicitly select a sensor via
+			 * IOC_SET_SENSOR, try Goodix first and fall back to
+			 * FocalTech so existing Goodix-only libfprint works
+			 * without breaking explicit FocalTech clients.
+			 */
+			fp_sensor = GAOKUN3_FPCMD_SENSOR_GOODIX;
+			ret = gdx_init();
+			if (ret) {
+				fp_sensor = GAOKUN3_FPCMD_SENSOR_FOCALTECH;
+				ret = fp_vendor_init();
+			}
+		}
 		fp_inited = !ret;
 		mutex_unlock(&fp_lock);
 		if (ret)
@@ -1512,6 +1529,7 @@ static int fp_release(struct inode *inode, struct file *file)
 	if (!ret) {
 		fp_opened = false;
 		fp_sensor = GAOKUN3_FPCMD_SENSOR_FOCALTECH;
+		fp_sensor_explicit = false;
 	}
 	mutex_unlock(&fp_lock);
 	return ret;
