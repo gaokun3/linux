@@ -1230,13 +1230,24 @@ int iris_set_qp_range(struct iris_inst *inst, enum platform_inst_fw_cap_type cap
 	const struct iris_hfi_session_ops *hfi_ops = inst->hfi_session_ops;
 	struct hfi_quantization_range_v2 range;
 	u32 hfi_id = inst->fw_caps[cap_id].hfi_id;
+	bool cqp = !inst->fw_caps[FRAME_RC_ENABLE].value;
 
 	if (inst->codec == V4L2_PIX_FMT_HEVC) {
-		range.min_qp.qp_packed = inst->fw_caps[MIN_FRAME_QP_HEVC].value;
-		range.max_qp.qp_packed = inst->fw_caps[MAX_FRAME_QP_HEVC].value;
+		if (cqp && (inst->fw_caps[I_FRAME_QP_HEVC].flags & CAP_FLAG_CLIENT_SET)) {
+			range.min_qp.qp_packed = inst->fw_caps[I_FRAME_QP_HEVC].value;
+			range.max_qp.qp_packed = inst->fw_caps[I_FRAME_QP_HEVC].value;
+		} else {
+			range.min_qp.qp_packed = inst->fw_caps[MIN_FRAME_QP_HEVC].value;
+			range.max_qp.qp_packed = inst->fw_caps[MAX_FRAME_QP_HEVC].value;
+		}
 	} else {
-		range.min_qp.qp_packed = inst->fw_caps[MIN_FRAME_QP_H264].value;
-		range.max_qp.qp_packed = inst->fw_caps[MAX_FRAME_QP_H264].value;
+		if (cqp && (inst->fw_caps[I_FRAME_QP_H264].flags & CAP_FLAG_CLIENT_SET)) {
+			range.min_qp.qp_packed = inst->fw_caps[I_FRAME_QP_H264].value;
+			range.max_qp.qp_packed = inst->fw_caps[I_FRAME_QP_H264].value;
+		} else {
+			range.min_qp.qp_packed = inst->fw_caps[MIN_FRAME_QP_H264].value;
+			range.max_qp.qp_packed = inst->fw_caps[MAX_FRAME_QP_H264].value;
+		}
 	}
 
 	return hfi_ops->session_set_property(inst, hfi_id,
