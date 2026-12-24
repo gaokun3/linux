@@ -293,7 +293,7 @@ static int fp_build_write(u8 sensor_command, const u8 *payload, size_t payload_l
 	return sizeof(*header) + frame_len;
 }
 
-static int fp_read_response(size_t data_len, const u8 **data)
+static int fp_read_response(size_t data_len, const u8 **data, bool *bad_frame)
 {
 	struct fp_qsee_header *header = fp_req;
 	const u8 *frame = (u8 *)fp_rsp + sizeof(*header);
@@ -311,11 +311,17 @@ static int fp_read_response(size_t data_len, const u8 **data)
 	if (fp_rsp_len != sizeof(*header) + frame_len ||
 	    frame[0] != FP_SENSOR_MARKER ||
 	    (((size_t)frame[1] << 8) | frame[2]) != data_len + 1) {
-		pr_err("fpcmd: invalid sensor frame header\n");
+		if (bad_frame)
+			*bad_frame = true;
+		else
+			pr_err("fpcmd: invalid sensor frame header\n");
 		return -EPROTO;
 	}
 	if (fp_xor8(frame + 1, frame_len - 2) != frame[frame_len - 1]) {
-		pr_err("fpcmd: sensor XOR mismatch\n");
+		if (bad_frame)
+			*bad_frame = true;
+		else
+			pr_err("fpcmd: sensor XOR mismatch\n");
 		return -EBADMSG;
 	}
 	if (frame[3] != FP_SENSOR_OK) {
@@ -340,7 +346,7 @@ static int fp_write_sensor(u8 sensor_command, const u8 *payload,
 	if (ret)
 		return ret;
 	/* The vendor write helper reads and validates a zero-data status frame. */
-	return fp_read_response(0, &response);
+	return fp_read_response(0, &response, NULL);
 }
 
 static int fp_write_sensor_no_status(u8 sensor_command, const u8 *payload,
@@ -355,26 +361,6 @@ static int fp_write_sensor_no_status(u8 sensor_command, const u8 *payload,
 	if (req_len < 0)
 		return req_len;
 	return fp_send_request(req_len);
-}
-
-static int fp_read_after_write(u8 sensor_command, const u8 *payload,
-				size_t payload_len, size_t count, u8 *result)
-{
-	const u8 *data;
-	int req_len;
-	int ret;
-
-	req_len = fp_build_write(sensor_command, payload, payload_len);
-	if (req_len < 0)
-		return req_len;
-	ret = fp_send_request(req_len);
-	if (ret)
-		return ret;
-	ret = fp_read_response(count, &data);
-	if (ret)
-		return ret;
-	memcpy(result, data, count);
-	return 0;
 }
 
 static int fp_read_indirect_byte(u8 *result)
@@ -415,16 +401,38 @@ static int fp_read_indirect_byte(u8 *result)
 static int fp_read_register(u8 reg, size_t count, u8 *result)
 {
 	u8 payload[] = { reg, count };
-	int attempt, ret;
+	/* Allow the MCU to settle across a capture or rearm transition. */
+	static const unsigned int delay_ms[] = { 5, 5, 40, 40 };
+	const u8 *data;
+	unsigned int attempt;
+	int ret;
 
-	for (attempt = 0; attempt < 3; attempt++) {
-		ret = fp_read_after_write(0x88, payload, sizeof(payload), count, result);
-		if (!ret || (ret != -EPROTO && ret != -EBADMSG))
+	for (attempt = 0; ; attempt++) {
+		bool bad_frame = false;
+
+		ret = fp_build_write(0x88, payload, sizeof(payload));
+		if (ret < 0)
+			return ret;
+		ret = fp_send_request(ret);
+		if (ret)
+			return ret;
+
+		/* A failed TA acknowledgment also returns -EPROTO. Only
+		 * replay a register read when the sensor frame was corrupt.
+		 */
+		ret = fp_read_response(count, &data, &bad_frame);
+		if (!ret)
 			break;
-		msleep(5);
+		if (!bad_frame)
+			return ret;
+		if (attempt == ARRAY_SIZE(delay_ms)) {
+			pr_err_ratelimited("fpcmd: invalid reply for register %#x: %d\n",
+					   reg, ret);
+			return ret;
+		}
+		msleep(delay_ms[attempt]);
 	}
-	if (ret)
-		return ret;
+	memcpy(result, data, count);
 	if (reg != 0x1d)
 		fp_dbg("register %#x = %*phN\n", reg, (int)count, result);
 	msleep(1); /* ff_sc_ReadInfo_directly */
