@@ -23,6 +23,7 @@ struct pwrseq_qcom_wcn_pdata {
 	unsigned int pwup_delay_ms;
 	unsigned int gpio_enable_delay_ms;
 	const struct pwrseq_target_data **targets;
+	bool has_vdd; /* separate outer VDD supply */
 	bool has_vddio; /* separate VDD IO regulator */
 	int (*match)(struct pwrseq_device *pwrseq, struct device *dev);
 };
@@ -32,6 +33,7 @@ struct pwrseq_qcom_wcn_ctx {
 	struct device_node *of_node;
 	const struct pwrseq_qcom_wcn_pdata *pdata;
 	struct regulator_bulk_data *regs;
+	struct regulator *vdd;
 	struct regulator *vddio;
 	struct gpio_desc *bt_gpio;
 	struct gpio_desc *wlan_gpio;
@@ -54,6 +56,32 @@ static void pwrseq_qcom_wcn_ensure_gpio_delay(struct pwrseq_qcom_wcn_ctx *ctx)
 	if (diff_msecs < ctx->pdata->gpio_enable_delay_ms)
 		msleep(ctx->pdata->gpio_enable_delay_ms - diff_msecs);
 }
+
+static int pwrseq_qcom_wcn_vdd_enable(struct pwrseq_device *pwrseq)
+{
+	struct pwrseq_qcom_wcn_ctx *ctx = pwrseq_device_get_drvdata(pwrseq);
+
+	if (!ctx->vdd)
+		return 0;
+
+	return regulator_enable(ctx->vdd);
+}
+
+static int pwrseq_qcom_wcn_vdd_disable(struct pwrseq_device *pwrseq)
+{
+	struct pwrseq_qcom_wcn_ctx *ctx = pwrseq_device_get_drvdata(pwrseq);
+
+	if (!ctx->vdd)
+		return 0;
+
+	return regulator_disable(ctx->vdd);
+}
+
+static const struct pwrseq_unit_data pwrseq_qcom_wcn_vdd_unit_data = {
+	.name = "vdd-enable",
+	.enable = pwrseq_qcom_wcn_vdd_enable,
+	.disable = pwrseq_qcom_wcn_vdd_disable,
+};
 
 static int pwrseq_qcom_wcn_vddio_enable(struct pwrseq_device *pwrseq)
 {
@@ -157,6 +185,7 @@ static const struct pwrseq_unit_data pwrseq_qcom_wcn6855_xo_clk_assert = {
 };
 
 static const struct pwrseq_unit_data *pwrseq_qcom_wcn6855_unit_deps[] = {
+	&pwrseq_qcom_wcn_vdd_unit_data,
 	&pwrseq_qcom_wcn_vregs_unit_data,
 	&pwrseq_qcom_wcn_clk_unit_data,
 	&pwrseq_qcom_wcn6855_xo_clk_assert,
@@ -412,6 +441,7 @@ static const struct pwrseq_qcom_wcn_pdata pwrseq_wcn6855_of_data = {
 	.pwup_delay_ms = 50,
 	.gpio_enable_delay_ms = 5,
 	.targets = pwrseq_qcom_wcn6855_targets,
+	.has_vdd = true,
 };
 
 static const char *const pwrseq_wcn7850_vregs[] = {
@@ -541,6 +571,31 @@ static int pwrseq_qcom_wcn_probe(struct platform_device *pdev)
 	if (IS_ERR(ctx->clk))
 		return dev_err_probe(dev, PTR_ERR(ctx->clk),
 				     "Failed to get the reference clock\n");
+
+	/*
+	 * The sequencer owns the dedicated module supply. Acquire it after all
+	 * other resources so probe deferral cannot put an adopted boot-on
+	 * handle while still enabled, then drop any state left by the
+	 * bootloader so the first consumer enable performs a full power-up.
+	 */
+	if (ctx->pdata->has_vdd && device_property_present(dev, "vdd-supply")) {
+		ctx->vdd = devm_regulator_get_exclusive(dev, "vdd");
+		if (IS_ERR(ctx->vdd))
+			return dev_err_probe(dev, PTR_ERR(ctx->vdd),
+					     "Failed to get VDD supply\n");
+
+		ret = regulator_is_enabled(ctx->vdd);
+		if (ret < 0)
+			return dev_err_probe(dev, ret,
+					     "Failed to get VDD supply state\n");
+
+		if (ret) {
+			ret = regulator_disable(ctx->vdd);
+			if (ret)
+				return dev_err_probe(dev, ret,
+						     "Failed to power off VDD supply\n");
+		}
+	}
 
 	memset(&config, 0, sizeof(config));
 
