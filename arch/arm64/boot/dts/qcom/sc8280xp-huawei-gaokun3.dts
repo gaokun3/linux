@@ -197,17 +197,15 @@
 		regulator-min-microvolt = <3900000>;
 		regulator-max-microvolt = <3900000>;
 
+		off-on-delay-us = <20000>;
+		startup-delay-us = <2000>;
+
 		gpio = <&pmr735a_gpios 1 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
 
 		pinctrl-0 = <&hastings_reg_en>;
 		pinctrl-names = "default";
 
-		/*
-		 * pcie4 disables its vddpe-3v3 whenever the link goes down, and
-		 * the firmware keeps running in L2 with WoWLAN armed.
-		 */
-		regulator-always-on;
 		regulator-boot-on;
 	};
 
@@ -477,6 +475,7 @@
 		bt-enable-gpios = <&tlmm 133 GPIO_ACTIVE_HIGH>;
 		swctrl-gpios = <&tlmm 132 GPIO_ACTIVE_HIGH>;
 
+		vdd-supply = <&vreg_wlan>;
 		vddio-supply = <&vreg_s10b>;
 		vddaon-supply = <&vreg_s12b>;
 		vddpmu-supply = <&vreg_s12b>;
@@ -1119,8 +1118,6 @@
 
 &pcie4 {
 	max-link-speed = <2>;
-
-	vddpe-3v3-supply = <&vreg_wlan>;
 
 	pinctrl-0 = <&pcie4_default>;
 	pinctrl-names = "default";
