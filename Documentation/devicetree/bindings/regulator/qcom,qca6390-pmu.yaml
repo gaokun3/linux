@@ -29,7 +29,9 @@ properties:
           - qcom,wcn7850-pmu
 
   vdd-supply:
-    description: VDD supply regulator handle
+    description:
+      Main module supply. On WCN7850 this supplies the PMU. On WCN6855 this
+      is an optional board-level main supply rail feeding the module.
 
   vddaon-supply:
     description: VDD_AON supply regulator handle
